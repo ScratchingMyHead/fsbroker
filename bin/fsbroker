@@ -5,6 +5,7 @@
 #
 # Commands:
 #   build                 compile the daemon (cargo build --release)
+#   install [--prefix <dir>]  copy the built program to a stable directory
 #   mount                 start the virtual-root daemon
 #   umount                stop the daemon
 #   broker start|stop|status
@@ -227,6 +228,82 @@ mount_entry() { mount | grep -q " $MOUNT "; }
 
 cmd_build() {
   "${CARGO:-$HOME/.cargo/bin/cargo}" build --release --manifest-path "$REPO/vroot/Cargo.toml"
+}
+
+# Copy the program into a stable directory. Everything here is located relative
+# to this script, so an installed copy is self-contained: the checkout can move,
+# be rebuilt, or be deleted without disturbing a session started from the
+# install, and a session never depends on where the source lives.
+#
+# The layout mirrors the checkout because `$REPO/...` is how the daemon, broker,
+# rule manager and status view find each other.
+cmd_install() {
+  local prefix=${FSBROKER_PREFIX:-$HOME/.local/lib/fsbroker}
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --prefix) prefix=${2:?--prefix needs a directory}; shift 2 ;;
+      -h|--help) say "usage: fsbroker install [--prefix <dir>]"; return 0 ;;
+      *) die "install: unknown argument: $1" ;;
+    esac
+  done
+
+  [ -f "$REPO/vroot/Cargo.toml" ] \
+    || die "install: $REPO is not a source checkout (already installed?)"
+  [ -x "$DAEMON" ] || die "install: the daemon is not built; run: fsbroker build"
+
+  mkdir -p -- "$prefix" || die "install: cannot create $prefix"
+  prefix=$(readlink -f -- "$prefix")
+  [ "$prefix" = "$REPO" ] && die "install: refusing to install over the source tree"
+  case "$prefix/" in
+    "$REPO"/*) die "install: refusing to install inside the source tree ($REPO)" ;;
+  esac
+  [ -e "$prefix/.git" ] \
+    && die "install: $prefix is a git checkout; choose another --prefix"
+
+  local mode rel dest
+  put() {  # put <mode> <path relative to the repo>
+    mode=$1 rel=$2
+    [ -e "$REPO/$rel" ] || die "install: missing $rel (is the checkout complete?)"
+    install -D -m "$mode" -- "$REPO/$rel" "$prefix/$rel" \
+      || die "install: could not write $prefix/$rel"
+  }
+
+  put 755 bin/fsbroker
+  put 755 bin/fsbroker-status
+  put 755 bin/fsbroker-manage
+  put 755 bin/fsbroker_proto.py
+  put 755 bin/fsbroker-request
+  put 644 broker/broker.py
+  put 755 broker/brokerctl
+  put 755 vroot/target/release/vroot
+  put 644 icons/fsbroker.svg
+  put 644 icons/fsbroker.png
+  put 755 manage_rules.sh
+  put 755 tmux-root.sh
+  put 755 run-opencode.sh
+  put 644 config/vroot.example.toml
+  put 644 README.md
+
+  # Which build is this? Cheap to record, and the first question when something
+  # behaves oddly is whether the running copy matches the source.
+  {
+    printf 'installed %s\n' "$(date -Is)"
+    printf 'source    %s\n' "$REPO"
+    if git -C "$REPO" rev-parse --short HEAD >/dev/null 2>&1; then
+      printf 'commit    %s\n' "$(git -C "$REPO" rev-parse --short HEAD)"
+      [ -n "$(git -C "$REPO" status --porcelain 2>/dev/null)" ] \
+        && printf 'note      the source tree has uncommitted changes\n'
+    fi
+  } > "$prefix/INSTALLED"
+
+  say "installed to $prefix"
+  say "  program  $prefix/bin/fsbroker"
+  say "  daemon   $prefix/vroot/target/release/vroot"
+  say "  config   $CONFIG (unchanged; the example is in $prefix/config/)"
+  case ":$PATH:" in
+    *":$prefix/bin:"*) ;;
+    *) say "  to use it: ln -sf $prefix/bin/fsbroker $HOME/.local/bin/fsbroker" ;;
+  esac
 }
 
 cmd_mount() {
@@ -476,6 +553,7 @@ cmd_help() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit 
 
 case "$cmd" in
   build)    cmd_build ;;
+  install)  cmd_install "$@" ;;
   mount)    cmd_mount ;;
   umount)   cmd_umount ;;
   broker)   cmd_broker "$@" ;;

@@ -23,12 +23,34 @@ Build the daemon (Rust; needs `cargo` and libfuse3):
 bin/fsbroker build
 ```
 
+Then install it somewhere stable:
+
+```bash
+bin/fsbroker install --prefix ~/fsbroker     # default: ~/.local/lib/fsbroker
+```
+
+`install` copies the program — launcher, daemon, broker, rule manager, status
+view, icons — into that directory, keeping the layout the scripts expect, so the
+installed copy is self-contained: run `~/fsbroker/bin/fsbroker`, and it finds
+the rest relative to itself. The point is that a session does not run out of the
+checkout, so the source can move, be rebuilt or be deleted while a session is
+up. It records the source path and commit in `<prefix>/INSTALLED`, and it never
+touches your config.
+
 Copy the example config and edit the `[[mount]]` list:
 
 ```bash
 mkdir -p ~/.config/fsbroker
 cp config/vroot.example.toml ~/.config/fsbroker/vroot.toml
 $EDITOR ~/.config/fsbroker/vroot.toml
+```
+
+The config lives outside both the checkout and the install, so reinstalling
+never overwrites it; the installed copy keeps a reference example in
+`<prefix>/config/`. If `<prefix>/bin` is not on your `PATH`, link the launcher:
+
+```bash
+ln -sf ~/fsbroker/bin/fsbroker ~/.local/bin/fsbroker
 ```
 
 Two placeholders are expanded before the daemon reads the config:
@@ -273,6 +295,48 @@ go stale. Three things need more than a mapping:
   display modes; `card0`/`card1` can, so they are left to the config. On what
   the rest expose: the audio socket also allows recording, and `/dev/snd` is raw
   hardware access that bypasses the sound server.
+
+## Mounting filesystems that have no POSIX ownership
+
+The sandbox's user namespace maps exactly one uid — yours — so a host file owned
+by `root` appears inside as `nobody` (65534). Because the vroot is mounted with
+`default_permissions`, the kernel enforces that before fsbroker ever sees the
+request, and nothing in the sandbox can `chmod` a file that looks like it belongs
+to someone else.
+
+That is invisible on a normal filesystem, where your files are owned by you. It
+shows up when a mount presents *everything* as `root:root`: NTFS, FAT/exFAT, and
+other FUSE filesystems mounted by root without a `uid=` option. The symptoms are:
+
+```console
+$ stat -c '%U:%G %A' /mnt/media2/src
+nobody:nogroup drwxrwxrwx
+$ chmod 755 /mnt/media2/src
+chmod: changing permissions of '/mnt/media2/src': Operation not permitted
+```
+
+Writes still work, because the mode is 0777; only operations that require
+ownership fail. Nothing in fsbroker can change this — the request is refused by
+the kernel.
+
+Mount such a filesystem as your own uid and gid. For ntfs-3g, in `/etc/fstab`:
+
+```
+/dev/disk/by-uuid/… /mnt/media2 ntfs-3g nosuid,nodev,nofail,uid=1000,gid=1000 0 0
+```
+
+(`uid=`/`gid=` are ntfs-3g options; the `user_id=`/`group_id=` shown in
+`/proc/mounts` are the kernel's view of the same thing.) Files then appear as
+yours, the kernel's check passes, and `chmod` succeeds — though on NTFS without
+the `permissions` option it is a no-op, because there are no POSIX modes to
+store. If the modes need to stick, mount with `permissions` and a user mapping,
+or keep that tree on a POSIX filesystem: NTFS also has no symlinks, is
+case-insensitive, and its metadata is slow, which makes it a poor home for a
+source tree.
+
+One more thing: `chmod` is a mutation, so on a mount that is read-only in the
+config it will still go to the broker and prompt (or be refused), even after the
+ownership problem is fixed. `writable = true` is the explicit opt-in.
 
 ## Known limitations
 

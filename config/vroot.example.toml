@@ -66,6 +66,16 @@ host = "/etc"
 # host = "/home/rj/Documents"
 # [[mount]]
 # host = "/home/rj/src"
+#
+# If the filesystem you map presents everything as root:root — NTFS, FAT/exFAT,
+# or any FUSE mount made by root without uid= — then inside the sandbox those
+# files appear as nobody:nogroup, because the sandbox's user namespace maps only
+# your uid. Reads and writes still work through the mode bits, but chmod fails
+# with EPERM before the broker is asked: the kernel's default_permissions check
+# wants the caller to own the file. Mount such a filesystem as yourself instead
+# (ntfs-3g: uid=1000,gid=1000 in /etc/fstab; `permissions` as well if the modes
+# need to persist), or keep that tree on a POSIX filesystem. See the README's
+# "Mounting filesystems that have no POSIX ownership".
 
 # Empty placeholders so bubblewrap can mount its own /proc, /dev, /tmp and /run
 # on top of them.

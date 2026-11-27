@@ -29,8 +29,11 @@ Other relevant facts:
   `/run/systemd/resolve/`, which is why DNS needs that path passed through too.
 - `exiftool`-style desktop integration is not required for the prototype.
 - No Docker/Podman socket was observed as part of the agent environment.
-- The host `/home/rj/su` working tree is unrelated to this project; the project
-  lives at `/home/rj/fsbroker`.
+- The host `/home/rj/su` working tree is unrelated to this project. The source
+  lives at `/home/rj/src/fsbroker` (via the `/home/rj/src` symlink, which points
+  at the media drive), and the running program is installed separately at
+  `/home/rj/fsbroker` by `bin/fsbroker install`, so a session does not depend on
+  the checkout.
 
 ## OpenCode packaging note
 
